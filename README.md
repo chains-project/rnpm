@@ -1,61 +1,61 @@
-# rnpm - reproducible npm
+# rnpm — reproducible npm
 
-**(WIP)**
+rnpm is a research prototype for verifiable dependency resolution in npm. It records resolution evidence in the lockfile and uses that evidence to regenerate and compare dependency graphs.
 
-Prototype for verifiable dependency resolution for npm. The project has only been tested on `5.15.167.4-microsoft-standard-WSL2`.
+## Installation
 
-## How to install
+### Requirements
 
-Clone the repository, enter the `rnpm` package directory, and link it globally.
+Use Node.js and npm in a Linux environment. The prototype was evaluated using Windows Subsystem for Linux (WSL2), with kernel version `5.15.167.4-microsoft-standard-WSL2`.
+
+Verification may install the npm versions recorded in the lockfile. Use a user-writable npm global prefix, for example through a Node.js version manager.
+
+### Install from source
 
 Using HTTPS:
 
-```
-git clone https://github.com/chains-project/ReSolVer.git
-cd ReSolVer/rnpm
+```bash
+git clone https://github.com/chains-project/rnpm.git
+cd rnpm
 npm link
 ```
 
-Using SSH (if configured):
+Using SSH (with GitHub SSH access configured):
 
-```
-git clone git@github.com/chains-project/ReSolVer.git
-cd ReSolVer/rnpm
+```bash
+git clone git@github.com:chains-project/rnpm.git
+cd rnpm
 npm link
 ```
 
-If your npm global prefix requires elevated permissions, configure a user-owned npm prefix first or use your system's preferred Node version manager before running `npm link`.
-
----
-
-## How to use rnpm
+## Usage
 
 ### Commands
-The currently supported commands are:
-`install`, `i`, `uninstall`, `remove`, `rm`, `un`, `init`, `update`, and `verify`.
+
+The supported commands are `install` (`i`), `uninstall` (`remove`, `rm`, `un`), `init`, `update`, and `verify`.
 
 ### Flags
 
-Most npm flags are not explicitly supported or tested.
+Use the following npm flags to generate lockfiles without installing dependencies or executing lifecycle scripts:
 
-For security and efficiency, it is recommended to use:
 - `--package-lock-only`
 - `--ignore-scripts`
 
-These flags are automatically applied during verification.
+Both flags are applied automatically during verification.
 
-Custom registries are not currently supported. Using `--registry`
-may lead to incorrect behavior.
+Use the default npm registry. Custom registries (`--registry`) are not supported. Other npm flags are not guaranteed to be supported during replay.
 
-**`verify`**
+#### Verification flags
 
-- `--regen` — skip the prompt and force regeneration of the proof
-  (`rnpm-replication.json`)
-  (`rnpm-replication.json`)
+- `--regen`: Regenerate the lockfile instead of reusing an existing `rnpm-replication.json`.
+- `--non-interactive` (alias `--yes`): Run verification without interactive confirmation, regenerating the lockfile rather than reusing an existing one.
+- `--keep-npm`: Do not restore the npm version that was active before verification.
+
+By default, if `rnpm-replication.json` already exists, `rnpm verify` prompts the user to compare the existing file or regenerate it. Reusing the existing file performs comparison without repeating dependency resolution.
 
 ### Example
 
-```
+```bash
 mkdir tst
 cd tst
 rnpm init -y
@@ -63,64 +63,48 @@ rnpm install react --package-lock-only --ignore-scripts
 rnpm verify
 ```
 
-Expected output:
-```
+If verification succeeds, the terminal displays:
+
+```text
 Verification completed
 ```
-
----
 
 ## Output
 
 ### `package-lock.json`
 
-The following fields are appended to the lockfile produced by npm:
+rnpm extends the lockfile produced by npm with the following fields:
 
-- `manifestIntegrity` - sha256 hash of `package.json`.
-
-  Records which `package.json` the lockfile claims to correspond to.
-  This is an integrity marker, not a proof of correctness.
-
-- `rnpm` - metadata used for reproduction and verification.
-
-  - `history` - ordered list of commands used to produce the lockfile.
-
-    These entries define the replay trace used during verification.
-
-    - `command` - CLI command (e.g. `install`, `update`)
-    - `args` - CLI arguments passed to the command
-    - `npm` - npm version used for the command
-    - `time` - timestamp (RFC 3339), e.g. `2026-03-17T15:18:17.497Z`
-
-      Used during verification with npm's `--before` flag.
+- `manifestIntegrity`: SHA-256 digest of `package.json`, used to detect changes to the manifest since the last recorded operation. This digest does not establish the correctness of dependency resolution.
+- `rnpm`: Metadata used for regeneration and verification.
+  - `history`: Ordered sequence of recorded commands used during replay. Each entry contains:
+    - `command`: npm command (e.g. `install` or `update`).
+    - `args`: Command-line arguments.
+    - `npm`: npm version used for the command.
+    - `time`: Resolution timestamp in RFC 3339 format (e.g. `2026-03-17T15:18:17.497Z`). During replay, this timestamp is supplied to npm through the `--before` flag for `install` and `update` commands.
 
 ### `rnpm-replication.json`
-A reconstructed `package-lock.json` produced during verification,
-without the additional `rnpm` and `manifestIntegrity` fields.
-Used for comparison with the original lockfile.
+
+The lockfile regenerated during verification, without the additional `rnpm` and `manifestIntegrity` fields. It is used for comparison with the original lockfile.
 
 ### Terminal
 
-Commands behave like their `npm` counterparts, with the exception that
-`package-lock.json` includes the additional fields `rnpm` and
-`manifestIntegrity`. The `init` command also produces a lockfile,
-unlike `npm init`.
+The npm commands supported by rnpm retain their corresponding npm functionality and record resolution evidence in `package-lock.json`. Unlike `npm init`, `rnpm init` also creates a lockfile.
 
-The `verify` command generates a reconstructed lockfile,
-`rnpm-replication.json`, and compares the logical dependency graph,
-dependency types, package sources, and tarball integrity values.
+The `verify` command replays the recorded history using the recorded npm versions and resolution timestamps. It compares the resulting logical dependency graph, dependency types, package sources, and tarball integrity values with those in the original lockfile. A mismatch or failed verification is reported with a non-zero exit status.
 
----
+A successful comparison establishes correspondence between the compared graphs under the replay conditions; it does not authenticate the recorded history or establish that the original resolution was free from manipulation.
 
-## Irreproducibility: A feature, not a bug
+## Why record resolution history?
 
-One of the greatest challenges for reproducing a `package-lock.json` from a `package.json` is the iterative nature of `npm install` combined with the ephemeral state of package registries.
+Dependency resolution in npm is iterative. The resulting lockfile depends on both the sequence of resolution commands and the state of the package registry at the time of each command.
 
-**An example:**
+Consider the following example, assuming no other dependency constraints:
 
-1. Run `npm install pkgA`. `pkgA: ^1.0.0` is added to `package.json` and resolves to `pkgA@1.0.0` which is added to `package-lock.json`.
-2. `pkgA@1.0.1` is released.
-3. `pkgB@1.0.0` is released.
-4. Run `npm install pkgB`. `pkgB: ^1.0.0` is added to `package.json` and resolves to `pkgB@1.0.0` which is added to `package-lock.json`.
-5. Given the `package.json` file, is there a way to resolve the dependencies and get the exact same solution presented in the original `package-lock.json`? No.
-6. If we resolve the dependencies of `package.json` the resulting lockfile will contain `pkgA@1.0.1` and `pkgB@1.0.0`.
+1. Run `npm install pkgA` when version `1.0.0` is the latest release. npm adds `pkgA: ^1.0.0` to `package.json` and records `pkgA@1.0.0` in the lockfile.
+2. `pkgA@1.0.1` is published.
+3. `pkgB@1.0.0` is published.
+4. Run `npm install pkgB`. npm adds `pkgB: ^1.0.0` to `package.json` and records `pkgB@1.0.0` in the lockfile, retaining `pkgA@1.0.0`.
+5. Resolving the dependencies from the final manifest alone, without the existing lockfile, can instead select `pkgA@1.0.1` and `pkgB@1.0.0`.
+
+The final manifest does not preserve the sequence of commands or their resolution conditions. rnpm records this information to support later dependency graph regeneration. Historical registry state must also remain recoverable for regeneration to succeed.
