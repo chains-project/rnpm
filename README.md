@@ -28,6 +28,18 @@ cd rnpm
 npm link
 ```
 
+## Running tests
+
+Run the automated test suite from the repository root:
+
+```bash
+npm test
+```
+
+The tests cover command history recording, command replay, manifest and lockfile restoration, dependency graph comparison, and verification behavior.
+
+---
+
 ## Usage
 
 ### Commands
